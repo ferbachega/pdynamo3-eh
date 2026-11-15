@@ -48,7 +48,7 @@ class QCDispersionModelDFTD2 ( EnergyModel ):
                              "sR"       : 0.0  } )
     _summarizable.update ( { "dR" : ( "dR", "{:10.5f}" ) ,
                              "sR" : ( "sR", "{:10.5f}" ) ,
-                             "s6" : ( "s6", "{:10.5f}" ) }
+                             "s6" : ( "s6", "{:10.5f}" ) } )
 
     def BuildModel ( self, target ):
         """Build the model."""
@@ -98,7 +98,7 @@ class QCDispersionModelDFTD2 ( EnergyModel ):
         return self
 
     def LoadYAMLFile ( self, path = None ):
-        ""'Load parameters from a YAML file."""
+        """Load parameters from a YAML file."""
         if path is None: path = os.path.join ( os.getenv ( "PDYNAMO3_PARAMETERS" ), "qcDispersion", _DefaultYAMLPath )
         parameters = YAMLUnpickle ( path )
         # . Element parameters.
@@ -112,7 +112,7 @@ class QCDispersionModelDFTD2 ( EnergyModel ):
     def SummaryItems ( self ):
         """Summary items."""
         items = super ( QCDispersionModelDFTD2, self ).SummaryItems ( )
-        items.append ( ( "Number Of Elements" , "{:d}".format ( len ( self.elements ) ) )
+        items.append ( ( "Number Of Elements" , "{:d}".format ( len ( self.elements ) ) ) )
         return items
 
 #===================================================================================================================================
