@@ -23,6 +23,7 @@ from ..ConnectivityUtilities import DetermineAtomGeometry          , \
                                     DetermineAtomOxidationState
 from ..EnergyModel           import EnergyModel                    , \
                                     EnergyModelState
+from   pBabel                import MOL2AtomTypesToDYFF
 
 #===================================================================================================================================
 # . Parameters.
@@ -300,13 +301,49 @@ class MMModel ( EnergyModel ):
         return totalCharge
 
 
-    def BuildModel ( self, target, log = logFile ):
-        """Build the model given the parameter set and system information."""
+    def BuildModel ( self, target, log = logFile, ff_type = False  ):
+        """Build the model given the parameter set and system information.
+        
+        Modified by Fernando Bachega (ferbachega@gmail.com) on September 11, 2024
+        This is the same method, but it also includes the ff_type argument, 
+        important to identify whether DYFF is being used.
+        This modification was necessary for the correct assignment of atom types.
+        """
         state = super ( MMModel, self ).BuildModel ( target )
         if self.parameterSetPath is not None:
             # . Atom typing.
             typer = MMAtomTyper.FromPath ( self.parameterSetPath )
             ( atomTypes, atomCharges ) = typer.TypeAtoms ( target.connectivity, target.sequence, log )
+            
+            #-----------------------------------------------------------
+            #. Modified by Fernando Bachega
+            if ff_type == 'DYFF':
+                #.Checks if the universal force field is being used
+                #.This attribute is generated in MOL2FileReader, modified
+                isAtomType_FromMol2 = getattr(target, 'atomType_FromMol2', False)
+                
+                '''
+                Verifies whether the atomic types conform to the Trypos 
+                format — as typically exported by Avogadro — and corrects 
+                inconsistencies introduced by pDynamo, particularly in 
+                the assignment of arginine nitrogen atoms.
+                '''
+                if isAtomType_FromMol2:
+                    #. There is a dictionary that associates trypos 
+                    #  atoms with UFF atoms (only some cases).
+                    #  check ..pBabel/MOL2AtomTypesToDYFF.py
+                    Tripos_type = MOL2AtomTypesToDYFF.TriposMOL2AtomTypes
+                    for i, atype in enumerate(target.atomType_FromMol2):
+                        if atype in Tripos_type.keys():
+                            
+                            if Tripos_type[atype]:
+                                
+                                if  atomTypes[i] != Tripos_type[atype]:
+                                    print('replacing:', i, atomTypes[i], Tripos_type[atype])
+                                    atomTypes[i] = Tripos_type[atype]
+            #-----------------------------------------------------------
+            
+            
             # . Parameter assignment.
             assigner = MMParameterAssigner.FromPath ( self.parameterSetPath                                               ,
                                                       lennardJonesScale14 = self.lennardJonesScale14                      ,
@@ -431,7 +468,7 @@ class MMModelDYFF ( MMModel ):
         # . Make sure extra connectivity data exists for matching.
         DetermineAtomGeometry       ( target.connectivity )
         DetermineAtomOxidationState ( target.connectivity )
-        return super ( MMModelDYFF, self ).BuildModel ( target, log = log )
+        return super ( MMModelDYFF, self ).BuildModel ( target, log = log, ff_type = 'DYFF' )
 
     def ParameterFactories ( self, atomTypes ):
         """DYFF parameter factories."""

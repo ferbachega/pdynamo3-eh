@@ -78,4 +78,7 @@ from .SystemRestraintTrajectory import SystemRestraintTrajectoryReader      , \
 from .TrajectoryMixin           import TrajectoryMixin                         
 from .XYZFileReader             import XYZFileReader                        , \
                                        XYZTrajectoryFileReader                 
-from .XYZFileWriter             import XYZFileWriter                           
+from .XYZFileWriter             import XYZFileWriter     
+
+from .ARCFileReader             import ARCFileReader #bachega 28/06/2026
+                     

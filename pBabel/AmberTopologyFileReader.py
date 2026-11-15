@@ -266,7 +266,8 @@ class AmberTopologyFileReader ( TextFileReader ):
 
     def ParseSectionData ( self, sectionName, numberOfItems ):
         """Parse a section."""
-        items = None
+        #items = None
+        items = [] #Bachega 2026/Jun/23
         # . The FORMAT line preceded by optional COMMENT lines.
         while True:
             self.line = next ( self.file ).strip ( )
@@ -334,7 +335,27 @@ class AmberTopologyFileReader ( TextFileReader ):
             for ( eq, fC ) in zip ( self.angle_equil_value, self.angle_force_constant ):
                 parameters.append ( ( eq, fC ) )
             # . Terms.
+            
+            #print(type(self.angles_inc_hydrogen), type(self.angles_without_hydrogen))
+            
+            #data  = []    
+            #for i in [self.angles_inc_hydrogen, self.angles_without_hydrogen]:
+            #    if i is not None:
+                    
+            #        data += i
+            '''
+            if self.angles_inc_hydrogen is not None and self.angles_without_hydrogen is not None:
+                data  = self.angles_inc_hydrogen + self.angles_without_hydrogen
+            else:
+                if self.angles_inc_hydrogen is not None and self.angles_without_hydrogen is None:
+                    data  = self.angles_inc_hydrogen
+                else:
+                    data  = self.angles_without_hydrogen
+            '''
             data  = self.angles_inc_hydrogen + self.angles_without_hydrogen
+            
+            
+
             terms = []
             for i in range ( nterms ):
                 terms.append ( ( data[4*i  ] // 3 ,
@@ -475,8 +496,11 @@ class AmberTopologyFileReader ( TextFileReader ):
             if mmModel is None: mmModel = MMModelAMBER ( )
             mmState = MMModelState ( )
             # . 1-4 scaling factors.
-            if hasattr ( self, "scee_scale_factor" ): mmModel.electrostaticScale14 = 1.0 / self.scee_scale_factor[0]
-            if hasattr ( self, "scnb_scale_factor" ): mmModel.lennardJonesScale14  = 1.0 / self.scnb_scale_factor[0]
+            try:
+                if hasattr ( self, "scee_scale_factor" ): mmModel.electrostaticScale14 = 1.0 / self.scee_scale_factor[0]
+                if hasattr ( self, "scnb_scale_factor" ): mmModel.lennardJonesScale14  = 1.0 / self.scnb_scale_factor[0]
+            except:
+                pass
             # . The MM atom data.
             self.ToMMAtomData ( mmState )
             # . Various MM terms.
@@ -605,7 +629,13 @@ class AmberTopologyFileReader ( TextFileReader ):
             # . Units.
             for i in range ( len ( self.bond_force_constant     ) ): self.bond_force_constant[i]     *= Units.Energy_Kilocalories_Per_Mole_To_Kilojoules_Per_Mole
             for i in range ( len ( self.angle_force_constant    ) ): self.angle_force_constant[i]    *= Units.Energy_Kilocalories_Per_Mole_To_Kilojoules_Per_Mole
-            for i in range ( len ( self.dihedral_force_constant ) ): self.dihedral_force_constant[i] *= Units.Energy_Kilocalories_Per_Mole_To_Kilojoules_Per_Mole
+            
+            try:
+                for i in range ( len ( self.dihedral_force_constant ) ): 
+                    self.dihedral_force_constant[i] *= Units.Energy_Kilocalories_Per_Mole_To_Kilojoules_Per_Mole
+            except:
+                pass
+            
             for i in range ( len ( self.lennard_jones_acoef     ) ): self.lennard_jones_acoef[i]     *= Units.Energy_Kilocalories_Per_Mole_To_Kilojoules_Per_Mole
             for i in range ( len ( self.lennard_jones_bcoef     ) ): self.lennard_jones_bcoef[i]     *= Units.Energy_Kilocalories_Per_Mole_To_Kilojoules_Per_Mole
             self.QVERIFIED = True

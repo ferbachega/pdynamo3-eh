@@ -196,6 +196,7 @@ class QCModelORCA ( QCModel ):
             while True:
                 try:
                     line = next ( outFile ).strip ( )
+                    print(line)
                     # . CHELPG charges.
                     if line == "Chelpg Charges":
                         data = Array.WithExtent ( n )
@@ -227,7 +228,9 @@ class QCModelORCA ( QCModel ):
                         scratch["Dipole"] = data
                     # . Energy.
                     elif line.startswith ( "FINAL SINGLE POINT ENERGY" ):
+                        #                   FINAL SINGLE POINT ENERGY
                         scratch["Energy"] = float ( line.split ( )[-1] )
+                        
                     # . Loewdin charges.
                     elif line == "LOEWDIN ATOMIC CHARGES":
                         data = Array.WithExtent ( n )
@@ -283,27 +286,31 @@ class QCModelORCA ( QCModel ):
                         scratch["Mulliken Spins"  ] = datb
                     # . Orbital energies.
                     elif line == "ORBITAL ENERGIES":
-                        HOMO = -1
-                        LUMO = -1
-                        orbitalEnergies = []
-                        for i in range ( 3 ): next ( outFile )
-                        index = 0
-                        while True:
-                            tokens = next ( outFile ).split ( )
-                            if len ( tokens ) < 3: break
-                            else:
-                                occupancy = float ( tokens[1] )
-                                if ( HOMO == -1 ) and ( LUMO == -1 ) and ( occupancy <= 1.0e-6 ):
-                                    HOMO = index - 1
-                                    LUMO = index
-                                orbitalEnergies.append ( float ( tokens[2] ) )
-                                index += 1
-                        energies = Array.WithExtent ( len ( orbitalEnergies ) )
-                        energies.Set ( 0.0 )
-                        for ( i, e ) in enumerate ( orbitalEnergies ): energies[i] = e
-                        scratch["HOMO"] = HOMO
-                        scratch["LUMO"] = LUMO
-                        scratch["Orbital Energies"] = energies
+                        # try/except added by Fernando Bachega on 10.27.2025
+                        try:
+                            HOMO = -1
+                            LUMO = -1
+                            orbitalEnergies = []
+                            for i in range ( 3 ): next ( outFile )
+                            index = 0
+                            while True:
+                                tokens = next ( outFile ).split ( )
+                                if len ( tokens ) < 3: break
+                                else:
+                                    occupancy = float ( tokens[1] )
+                                    if ( HOMO == -1 ) and ( LUMO == -1 ) and ( occupancy <= 1.0e-6 ):
+                                        HOMO = index - 1
+                                        LUMO = index
+                                    orbitalEnergies.append ( float ( tokens[2] ) )
+                                    index += 1
+                            energies = Array.WithExtent ( len ( orbitalEnergies ) )
+                            energies.Set ( 0.0 )
+                            for ( i, e ) in enumerate ( orbitalEnergies ): energies[i] = e
+                            scratch["HOMO"] = HOMO
+                            scratch["LUMO"] = LUMO
+                            scratch["Orbital Energies"] = energies
+                        except:
+                            pass
                     # . <S**2>.
                     elif line.startswith ( "Expectation value of <S**2>" ):
                         scratch["Spin Squared"] = float ( line.split ( ":", 1 )[-1] )

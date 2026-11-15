@@ -245,6 +245,10 @@ Patterns:
           - [ 0, 11, 0.0, ., ., Tet, ., False, False, ., "Na:Tet:+2:f" ] # . To resolve.
 
     # . Magnesium.
+    - Label: "Mg"
+      Atom Patterns:
+          - [  0, 12, 0.0, ., ., ., ., False, False, ., "Mg" ] # . To resolve.
+    
     - Label: "Mg:Oct:+3:f"
       Atom Patterns:
           - [ 0, 12, 0.0, ., ., Oct, ., False, False, ., "Mg:Oct:+3:f" ] # . To resolve.

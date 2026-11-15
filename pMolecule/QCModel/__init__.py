@@ -36,6 +36,17 @@ from .QCDefinitions              import ChargeModel                             
 from .QCModel                    import QCModel
 from .QCModelBase                import QCModelBase
 from .QCModelDFT                 import QCModelDFT
+
+from .QCModelXTB                import _XTBCommand                                      , \
+                                        QCModelXTB
+
+#from .QCModelMOPAC              import _MOPACCommand                                      , \
+#                                        QCModelMOPAC
+
+#from .QCModelSPARROW            import _SPARROWCommand                                      , \
+#                                        QCModelSPARROW
+
+
 from .QCModelDFTB                import _DFTBCommand                                      , \
                                         QCModelDFTB
 from .QCModelError               import QCModelError

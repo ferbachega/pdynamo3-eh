@@ -87,13 +87,49 @@ class MOL2FileReader ( TextFileReader ):
 
     _classLabel = "MOL2 File Reader"
 
-    def AtomicNumberFromAtomType ( self, atomType ):
-        """Get an atomic number from atom type."""
+    def AtomicNumberFromAtomType ( self, atomType, atomName = None ):
+        """Get an atomic number from atom type.
+
+        The fallback for a type not in _AtomTypes used to try PeriodicTable.AtomicNumber
+        on the bare type token - which silently misreads common AMBER/CHARMM/Gabedit-style
+        types that happen to collide with a two-letter element symbol (e.g. "OS", an
+        ether/ester oxygen type, read as Osmium). GuessSymbol disambiguates using the atom's
+        own name too, the same way it already does for a type AtomicNumberFromAtomType never
+        recognizes at all.
+        """
         ( atomicNumber, geometry, formalCharge ) = _AtomTypes.get ( atomType, ( -1, None, 0 ) )
         if atomicNumber == -1:
             token = atomType.split ( "." )[0]
-            if token not in _GenericAtomTypes: atomicNumber = PeriodicTable.AtomicNumber ( token )
+            if token not in _GenericAtomTypes:
+                symbol       = self.GuessSymbol ( atomName = atomName, atomType = atomType ) if atomName else token
+                atomicNumber = PeriodicTable.AtomicNumber ( symbol ) if symbol else -1
         return ( atomicNumber, geometry, formalCharge )
+
+    def GuessSymbol ( self, atomName = None, atomType = None ):
+        """Guess the chemical symbol from the atom name and SYBYL/AMBER/CHARMM-style atom
+        type, for the (rare) atom types that AtomicNumberFromAtomType does not recognize.
+
+        Short atom names are ambiguous between a two-letter element (Cd, Ca, Fe, ...) and a
+        one-letter element plus a structural suffix (CA = C-alpha, CD = C-delta, NZ = N-zeta,
+        ...), and the convention differs by the tool that wrote the file: Avogadro-style types
+        carry the element as the head of a dotted type ("C.3", "N.ar", ...); AMBER/CHARMM/
+        Gabedit-style types spell the element and hybridization together ("CT", "NA", "CZ", ...).
+        """
+        if atomName is None or len ( atomName ) <= 1: return atomName
+        if not atomName[0].isalpha ( ): return None                     # . atom name cannot start with a digit
+        if not atomName[1].isalpha ( ): return atomName[0]              # . e.g. "H01"
+        if not atomName[1].isupper ( ): return atomName                 # . e.g. "Mg", "Ca", "Fe"
+        # . Both of the first two characters are letters and the second is upper case: ambiguous.
+        atomType = atomType or ""
+        parts    = atomType.split ( "." )
+        if len ( parts ) == 2:
+            return parts[0]                                             # . Avogadro-style: "C.3", "N.ar", ...
+        head = parts[0]                                                 # . AMBER/CHARMM/Gabedit-style: "CT", "CD", ...
+        if len ( head ) <= 1: return head
+        if not head[1].isalpha ( ): return head[0]
+        if head[1].lower ( ) == atomName[1].lower ( ):
+            return head[0] + atomName[1].lower ( )                      # . type confirms the second letter: "Cd"
+        return head[0]                                                  # . type's second letter is hybridization, not element
 
     def GetLine ( self, signalWarnings = False ):
         """Get a line."""
@@ -151,8 +187,10 @@ class MOL2FileReader ( TextFileReader ):
                 else:
                     ssID         = None
                     ssName       = None
-                    ( atomicNumber, geometry, formalCharge ) = self.AtomicNumberFromAtomType ( items[5] )
-                    if atomicNumber <= 0: atomicNumber = PeriodicTable.AtomicNumber ( items[1] )
+                    ( atomicNumber, geometry, formalCharge ) = self.AtomicNumberFromAtomType ( items[5], atomName = items[1] )
+                    if atomicNumber <= 0:
+                        symbol       = self.GuessSymbol ( atomName = items[1], atomType = items[5] )
+                        atomicNumber = PeriodicTable.AtomicNumber ( symbol ) if symbol else -1
                     self.atoms.append ( Atom.WithOptions ( atomicNumber = atomicNumber ,
                                                            geometry     = geometry     ,
                                                            formalCharge = formalCharge ,
@@ -230,21 +268,21 @@ class MOL2FileReader ( TextFileReader ):
             self.Warning ( "Unknown number of substructures in molecule.", True )
 
     @classmethod
-    def PathToAtomNames ( selfClass, log = logFile ):
+    def PathToAtomNames ( selfClass, path, log = logFile ):
         """Return the coordinates from a file."""
         inFile = selfClass.FromPath ( path )
         inFile.Parse ( log = log )
         return inFile.ToAtomNames ( )
 
     @classmethod
-    def PathToCharges ( selfClass, log = logFile ):
+    def PathToCharges ( selfClass, path, log = logFile ):
         """Return the coordinates from a file."""
         inFile = selfClass.FromPath ( path )
         inFile.Parse ( log = log )
         return inFile.ToCharges ( )
 
     @classmethod
-    def PathToCoordinates3 ( selfClass, log = logFile ):
+    def PathToCoordinates3 ( selfClass, path, log = logFile ):
         """Return the coordinates from a file."""
         inFile = selfClass.FromPath ( path )
         inFile.Parse ( log = log )
@@ -316,6 +354,12 @@ class MOL2FileReader ( TextFileReader ):
             # . Generate atom paths.
             if isOK:
                 self.atomPaths = []
+                # . Sequence.FromAtomPaths requires every atom path to be unique. Two atoms with the
+                #   same name in the same substructure - e.g. alternate conformations (altLoc A/B)
+                #   that MOL2 has no field for, or a malformed/non-standard residue - would raise
+                #   "duplicate atom paths" there. Disambiguate the PATH only (not the atom's own
+                #   label, used elsewhere) by suffixing repeats, and warn so the user is aware.
+                nameCounts = {}
                 for i in range ( self.numberOfAtoms ):
                     atomLabel        = self.atoms[i].label
                     ( ssID, ssName ) = self.atomSubstructures[i]
@@ -323,7 +367,15 @@ class MOL2FileReader ( TextFileReader ):
                         self.Warning ( "Atom substructure name or index error.", False )
                         isOK = False
                         break
-                    self.atomPaths.append ( pathHeads[ssID] + atomLabel )
+                    if i == ssFirst[ssID]: nameCounts = {}   # . new substructure - reset duplicate-name tracking
+                    pathAtomLabel = atomLabel
+                    occurrence    = nameCounts.get ( atomLabel, 0 ) + 1
+                    nameCounts[atomLabel] = occurrence
+                    if occurrence > 1:
+                        pathAtomLabel = "{0:s}_alt{1:d}".format ( atomLabel, occurrence )
+                        self.Warning ( "Duplicate atom name \"{0:s}\" in substructure \"{1:s}\" - disambiguated as \"{2:s}\" for the sequence path.".format ( atomLabel, ssNames[ssID], pathAtomLabel ), False )
+                    self.atomPaths.append ( pathHeads[ssID] + pathAtomLabel )
+                if not isOK: del self.atomPaths   # . partial/inconsistent - ToSystem falls back to Sequence.FromAtoms
         else:
             self.Warning ( "No sequence can be generated as substructure data missing.", False )
 
@@ -360,8 +412,9 @@ class MOL2FileReader ( TextFileReader ):
                     parameters                = self.crystalSystem.GetUniqueSymmetryParameters ( self.symmetryParameters )
                     system.symmetry           = PeriodicBoundaryConditions.WithCrystalSystem ( self.crystalSystem )
                     system.symmetryParameters = system.symmetry.MakeSymmetryParameters ( **parameters )
-            except Error as e:
+            except Exception as e:
                 raise TextFileReaderError ( "Error generating system from MOL2 file.", e.args )
+            system.atomType_FromMol2 = self.atomTypes
         return system
 
 #===================================================================================================================================
