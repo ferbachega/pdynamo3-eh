@@ -1,0 +1,3 @@
+[submodule "pyFENEB"]
+	path = pyFENEB
+	url = https://github.com/ferbachega/pyFENEB
