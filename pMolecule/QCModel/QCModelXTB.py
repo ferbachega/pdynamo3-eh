@@ -31,6 +31,18 @@ _XTBCommand = "PDYNAMO3_XTBCOMMAND"
 # . Scratch directory.
 _XTBScratch = os.path.join ( os.getenv ( "PDYNAMO3_SCRATCH" ), "XTBScratch" )
 
+# . Models that have already printed the "point charges ignored" warning (one message per model).
+_pointChargeWarningGiven = set ( )
+
+def _warnIgnoredPointCharges ( model, size ):
+    """Print once per QC model that g-xTB returned no point-charge gradient for `size` MM charges."""
+    if id ( model ) in _pointChargeWarningGiven: return
+    _pointChargeWarningGiven.add ( id ( model ) )
+    print ( "WARNING (XTB QC model, pointCharges = 'ignore'): g-xTB returned no point-charge gradient "
+            "for {:d} MM point charges. The QC/MM electrostatic forces on the MM atoms are taken as zero "
+            "in this calculation. Check the official xtb documentation to see whether the g-xTB method "
+            "used embeds the point charges. This message is printed once per model.".format ( size ), flush = True )
+
 #===================================================================================================================================
 # . Class.
 #===================================================================================================================================
@@ -79,14 +91,55 @@ class QCModelXTBState ( QCModelState ):
         self.paths          = paths
 
     def SaveErrorFiles ( self, message ):
-        """Save the input and output files for inspection if there is an error."""
+        """Save the input and output files for inspection if there is an error.
+
+        [EN] Robustness pass (2026-11-23): a failed xtb run used to raise
+        with only the generic `message` ("Error executing program." /
+        "Error reading output file.") and no further detail, so the user
+        had to go hunting through the scratch folder (if `deleteJobFiles`
+        hadn't already removed it) to learn anything. This now builds an
+        explicit diagnostic FIRST (before the files are renamed): exit
+        code if known, which of Input/Coord/Output/EnGrad/PC/PCGrad exist
+        and their size (an empty or MISSING file says exactly which stage
+        failed -- writing the input, running the binary, or it crashing
+        before writing gradients), plus the log's own last lines (where
+        xtb's real complaint -- unsupported element, SCC not converged,
+        license problem, ... -- almost always is). """
+        diagnostics = []
+        returnCode = getattr ( self, "lastReturnCode", None )
+        if returnCode is not None:
+            diagnostics.append ( "xtb exit code: {:d}".format ( returnCode ) )
+        launchError = getattr ( self, "lastLaunchError", None )
+        if launchError:
+            diagnostics.append ( "Could not launch xtb: {:s}".format ( launchError ) )
+        for key in ( "Input", "Coord", "Output", "EnGrad", "PC", "PCGrad" ):
+            path = self.paths.get ( key )
+            if not path:
+                continue
+            if os.path.exists ( path ):
+                size = os.path.getsize ( path )
+                diagnostics.append ( "{:s}: {:s} ({:d} bytes{:s})".format (
+                        key, path, size, ", EMPTY" if size == 0 else "" ) )
+            else:
+                diagnostics.append ( "{:s}: {:s} -- MISSING".format ( key, path ) )
+        outputPath = self.paths.get ( "Output" )
+        if outputPath and os.path.exists ( outputPath ):
+            try:
+                with open ( outputPath, "r" ) as logHandle:
+                    tail = logHandle.readlines ( )[-15:]
+                if tail:
+                    diagnostics.append ( "Last lines of the xtb log:\n" + "".join ( tail ).rstrip ( "\n" ) )
+            except Exception:
+                pass
         for key in ( "EnGrad" , "Input" , "Output" , "PCGrad" , "PC", 'Coord' ):
             path = self.paths[key]
             if os.path.exists ( path ):
                 ( head, tail ) = os.path.split ( path )
                 os.rename ( path, os.path.join ( head, _DefaultErrorPrefix + tail ) )
         ( head, tail ) = os.path.split ( self.paths["Glob"] )
-        raise QCModelError ( message + "\nCheck the files \"{:s}*\".".format ( os.path.join ( head, _DefaultErrorPrefix + tail ) ) )
+        fullMessage = "\n".join ( [ message ] + diagnostics + \
+                      [ "Check the files \"{:s}*\".".format ( os.path.join ( head, _DefaultErrorPrefix + tail ) ) ] )
+        raise QCModelError ( fullMessage )
 
 #===================================================================================================================================
 # . Class.
@@ -111,6 +164,12 @@ class QCModelXTB ( QCModel ):
                                                                
                              "randomJob"      : False          ,
                              "randomScratch"  : False          ,
+                             # . "embedding" (default): the QC/MM point charges must be embedded
+                             #   and their gradient returned, otherwise the calculation fails.
+                             # . "ignore" (g-xTB only): xtb does not embed point charges; when no
+                             #   gradient is returned the QC/MM electrostatic forces on the MM
+                             #   atoms are taken as zero, with a warning printed once per model.
+                             "pointCharges"   : "embedding"    ,
                              #"lmo"            : False          ,
                              #"json"           : False          ,
 
@@ -131,7 +190,8 @@ class QCModelXTB ( QCModel ):
                              
                              
                              "randomJob"      : "Random Job"         ,
-                             "randomScratch"  : "Random Scratch"     } )
+                             "randomScratch"  : "Random Scratch"     ,
+                             "pointCharges"   : "QC/MM point charges" } )
     
     #self.gfn  = _attributable['gfn']
     #self.cpus = _attributable['cpus']
@@ -205,8 +265,25 @@ class QCModelXTB ( QCModel ):
             #print (target.scratch.qcGradients3AU)
             #print ('\n\n')
             if not isOK: state.SaveErrorFiles ( "Error reading engrad file." )
-        isOK = self.ReadOutputFile ( target, XTBOutputData ) # . Returns whether converged or an error.
-        if not isOK: state.SaveErrorFiles ( "Error reading output file." )
+        isOK = self.ReadOutputFile ( target, XTBOutputData ) # . Returns whether the file could be read.
+        errorMessage = "Error reading output file."
+        # [EN] Robustness pass (2026-11-23): ReadOutputFile() used to return
+        # True as soon as the log file could be opened, regardless of
+        # whether xtb actually reported an energy in it -- every extractor
+        # swallows its own parsing errors (by design, so one malformed
+        # section never aborts the others), so a genuine xtb failure (bad
+        # input, unsupported element, SCC not converged, license problem,
+        # a crash partway through, ...) used to fall straight through to
+        # the line below and raise a bare "KeyError: 'Energy'" with no
+        # indication of what actually went wrong. Checking for the one key
+        # every other line of this method depends on catches that case
+        # explicitly, routing it through SaveErrorFiles()'s much richer
+        # diagnostic (exit code, which files exist, the log's own tail)
+        # instead.
+        if isOK and "Energy" not in XTBOutputData:
+            isOK = False
+            errorMessage = "xtb produced no usable energy in its output."
+        if not isOK: state.SaveErrorFiles ( errorMessage )
         target.scratch.energyTerms["XTB QC"] = ( XTBOutputData["Energy"] * Units.Energy_Hartrees_To_Kilojoules_Per_Mole )
 
     def multiplicity_to_unpaired (self, multiplicity = 1):
@@ -216,30 +293,15 @@ class QCModelXTB ( QCModel ):
     
     def Execute ( self, state, target ):
         """Execute the xtb job."""
-        
-
-        backup = os.getcwd()
         directory = os.path.dirname(state.paths["Coord"])
-        os.chdir(directory)
-        outFile = state.paths["Output"]
 
-
-
-        # O erro é anteriror
-        ##Check xTB tmp path.
-        #if os.path.isdir(directory):
-        #    print("A pasta existe")
-        #    #return False
-        #else:
-        #    print("A pasta não existe")
-        #    PDYNAMO3_SCRATCH = os.getenv ( "PDYNAMO3_SCRATCH" )
-        #    tag = 'XTB_'+ RandomString ( )
-        #    scratch    = os.path.join ( scratch, tag )
-        #    
-        #    print("Nova pasta:", scratch)
-        #    #target.Summary()
-        #    target.qcState.DeterminePaths (scratch)
-            
+        # [EN] Robustness pass (2026-11-23): removed a dead `os.chdir(directory)`
+        # that was never undone (no matching os.chdir(backup) anywhere in this
+        # method) -- it silently changed the whole GUI process' current working
+        # directory to the xtb scratch folder on every single QC/MM energy
+        # call, which is unnecessary (subprocess.run(..., cwd=directory) below
+        # already runs xtb itself in that directory) and risks breaking any
+        # other code elsewhere in the app that relies on relative paths.
 
         # Build the command as an ARGUMENT LIST (not a shell string). Safer than
         # os.system (no shell parsing) and lets us run with cwd=directory instead
@@ -301,41 +363,62 @@ class QCModelXTB ( QCModel ):
         # Run xtb inside the scratch folder via cwd (no os.chdir of the parent
         # process), sending stdout -- what used to be the shell '> XTBJob.log'
         # redirect -- to the output log, with stderr merged in.
+        state.lastReturnCode = None
+        state.lastLaunchError = None
         try:
             with open ( state.paths["Output"], "w" ) as outFile:
-                subprocess.run ( args, cwd = directory,
-                                 stdout = outFile, stderr = subprocess.STDOUT )
-        except Exception:
-            # xtb failed to launch/crashed; Energy() detects the missing
-            # engrad/output and calls SaveErrorFiles.
+                result = subprocess.run ( args, cwd = directory,
+                                          stdout = outFile, stderr = subprocess.STDOUT )
+        except Exception as error:
+            # xtb failed to launch (missing/non-executable binary, permission
+            # problem, ...); Energy() routes this through SaveErrorFiles, which
+            # now reports this message instead of just "something went wrong".
+            state.lastLaunchError = "{:s}: {:s}".format ( type ( error ).__name__, str ( error ) )
             return False
-        #' > /dev/null 2>&1'
-        try:
-            #os.rename(os.path.join(directory,'pcgrad') , os.path.join(directory,'XTBJob.pcgrad'))
-            try:
-                infile  = open(os.path.join(directory,'pcgrad'), 'r')
-                outfile = open(os.path.join(directory,'XTBJob.pcgrad'), 'w')
-            
-                lines = infile.readlines()
-                outfile.write(str(len(lines))+'\n')
-                for line in lines:
-                    outfile.write(line)
-                outfile.close()
-                infile.close()
-            except:
-                #infile  = open(os.path.join(directory,'XTBJob.pc'), 'r')
-                
-                with open(os.path.join(directory,'XTBJob.pc'), "r") as f:
-                    fline = f.readline()
-                size = int(fline)
-                
-                outfile = open(os.path.join(directory,'XTBJob.pcgrad'), 'w')
-                outfile.write(str(size)+'\n')
-                for line in range(size):
-                    outfile.write('0.00000 0.00000 0.00000\n')
-                outfile.close()
-        except:
-            pass
+
+        # [EN] Robustness pass (2026-11-23): the exit code used to be discarded
+        # entirely -- a crashed/failed xtb process (unsupported element, bad
+        # charge/multiplicity, license problem, internal crash, ...) still made
+        # this method return True, so the only thing that could catch it
+        # afterwards was the output/engrad parsing below, which itself used to
+        # succeed as soon as the (possibly tiny, error-only) log file could be
+        # opened -- see the "Energy" key check added in Energy(). ORCA and
+        # DFTB+'s own Execute() already treat ANY non-zero exit as a hard
+        # failure via subprocess.check_call(); xtb now does the same.
+        state.lastReturnCode = result.returncode
+        if result.returncode != 0:
+            return False
+
+        # . Point-charge gradients (QC/MM only): xtb writes "pcgrad" next to
+        #   the coordinate file when $embedding actually ran; copy it to the
+        #   path the rest of the pipeline expects, with the atom count xtb
+        #   itself omits as the first line.
+        pcGradPath = os.path.join ( directory, 'pcgrad' )
+        pcPath     = os.path.join ( directory, 'XTBJob.pc' )
+        if os.path.exists ( pcGradPath ):
+            with open ( pcGradPath, 'r' ) as infile:
+                lines_ = infile.readlines ( )
+            with open ( state.paths["PCGrad"], 'w' ) as outfile:
+                outfile.write ( str ( len ( lines_ ) ) + '\n' )
+                outfile.writelines ( lines_ )
+        elif os.path.exists ( pcPath ):
+            # [EN] Robustness pass (2026-11-23): point charges WERE given to xtb (a
+            # QC/MM run) but no gradient was written back. This used to be silently
+            # papered over by a zero gradient. It is now an error, unless the
+            # user chose pointCharges = "ignore" for g-xTB (gfn = 3), which keeps
+            # the zero gradient but says so.
+            with open ( pcPath, 'r' ) as f:
+                size = int ( f.readline ( ).split ( )[0] )
+            if size == 0:
+                with open ( state.paths["PCGrad"], 'w' ) as outfile:
+                    outfile.write ( '0\n' )
+            elif self.pointCharges == "ignore" and self.gfn == 3:
+                _warnIgnoredPointCharges ( self, size )
+                with open ( state.paths["PCGrad"], 'w' ) as outfile:
+                    outfile.write ( str ( size ) + '\n' )
+                    outfile.write ( '0.00000 0.00000 0.00000\n' * size )
+            else:
+                return False
         return True
     
     def Execute_old ( self, state, target ):
