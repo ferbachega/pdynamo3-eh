@@ -63,7 +63,6 @@ class RestraintModel ( EnergyModel ):
     def Merge ( selfClass, items, information = {} ):
         """Merging."""
         new         = None
-        new._target = information.get ( "Target"          , None )
         increments  = information.get ( "Index Increments", None )
         if ( increments is not None ) and ( len ( increments ) == len ( items ) ):
             newItems = {}

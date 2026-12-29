@@ -186,9 +186,10 @@ class RestraintAngleDotProduct ( Restraint ):
         if ( self.point1 in selection ) and \
            ( self.point2 in selection ) and \
            ( self.point3 in selection ):
-            pruned = self.__class__ ( selection.Position ( self.point1 ), \
-                                      selection.Position ( self.point2 ), \
-                                      selection.Position ( self.point3 ), Clone ( self.energyModel ) )
+            pruned = self.__class__.WithOptions ( energyModel = Clone ( self.energyModel )         ,
+                                                  point1      = selection.Position ( self.point1 ) ,
+                                                  point2      = selection.Position ( self.point2 ) ,
+                                                  point3      = selection.Position ( self.point3 ) )
         return pruned
 
 #-----------------------------------------------------------------------------------------------------------------------------------
@@ -277,10 +278,11 @@ class RestraintDihedral ( Restraint ):
            ( self.point2 in selection ) and \
            ( self.point3 in selection ) and \
            ( self.point4 in selection ):
-            pruned = self.__class__ ( selection.Position ( self.point1 ), \
-                                      selection.Position ( self.point2 ), \
-                                      selection.Position ( self.point3 ), \
-                                      selection.Position ( self.point4 ), Clone ( self.energyModel ) )
+            pruned = self.__class__.WithOptions ( energyModel = Clone ( self.energyModel )         ,
+                                                  point1      = selection.Position ( self.point1 ) ,
+                                                  point2      = selection.Position ( self.point2 ) ,
+                                                  point3      = selection.Position ( self.point3 ) ,
+                                                  point4      = selection.Position ( self.point4 ) )
         return pruned
 
 #-----------------------------------------------------------------------------------------------------------------------------------
@@ -323,8 +325,9 @@ class RestraintDistance ( Restraint ):
         pruned = None
         if ( self.point1 in selection ) and \
            ( self.point2 in selection ):
-            pruned = self.__class__ ( selection.Position ( self.point1 ), \
-                                      selection.Position ( self.point2 ), Clone ( self.energyModel ) )
+            pruned = self.__class__.WithOptions ( energyModel = Clone ( self.energyModel )         ,
+                                                  point1      = selection.Position ( self.point1 ) ,
+                                                  point2      = selection.Position ( self.point2 ) )
         return pruned
 
 #-----------------------------------------------------------------------------------------------------------------------------------
@@ -373,7 +376,7 @@ class RestraintMultipleDistance ( Restraint ):
             distances.append ( ( point1 + indexIncrement, point2 + indexIncrement, weight ) )
         # . Create object.
         if len ( distances ) > 0:
-            new = self.__class__ ( distances, Clone ( self.energyModel ) )
+            new = self.__class__.WithOptions ( distances = distances, energyModel = Clone ( self.energyModel ) )
         return new
 
     def Prune ( self, selection ):
@@ -386,7 +389,7 @@ class RestraintMultipleDistance ( Restraint ):
                 reduced.append ( ( selection.Position ( point1 ), selection.Position ( point2 ), weight ) )
         # . Create object.
         if len ( reduced ) > 0:
-            pruned = self.__class__ ( reduced, Clone ( self.energyModel ) )
+            pruned = self.__class__.WithOptions ( distances = reduced, energyModel = Clone ( self.energyModel ) )
         return pruned
 
 #-----------------------------------------------------------------------------------------------------------------------------------
@@ -428,11 +431,15 @@ class RestraintMultipleTether ( Restraint ):
 
     def Merge ( self, indexIncrement ):
         """Merging."""
-        indices = [ i + indexIncrement for i in self.selection ]
-        return self.__class__ ( Selection.FromIterable ( indices ) ,
-                                        Clone ( self.reference   ) ,
-                                        Clone ( self.energyModel ) )
-        return new
+        indices   = [ i + indexIncrement for i in self.selection ]
+        # . The reference is indexed by atom, as the selection is, so its rows are shifted too.
+        reference = Coordinates3.WithExtent ( self.reference.rows + indexIncrement )
+        reference.Set ( 0.0 )
+        for i in range ( self.reference.rows ):
+            for j in range ( 3 ): reference[i+indexIncrement,j] = self.reference[i,j]
+        return self.__class__.WithOptions ( energyModel = Clone ( self.energyModel )         ,
+                                            reference   = reference                          ,
+                                            selection   = Selection.FromIterable ( indices ) )
 
     def Prune ( self, selection ):
         """Pruning."""
@@ -440,7 +447,9 @@ class RestraintMultipleTether ( Restraint ):
         # . Get reduced selection.
         reduced = self.selection.Prune ( selection )
         if len ( reduced ) > 0:
-            pruned = self.__class__ ( reduced, self.reference.Prune ( selection ), Clone ( self.energyModel ) )
+            pruned = self.__class__.WithOptions ( energyModel = Clone ( self.energyModel )           ,
+                                                  reference   = self.reference.Prune ( selection ) ,
+                                                  selection   = reduced                            )
         return pruned
 
 #-----------------------------------------------------------------------------------------------------------------------------------
@@ -550,10 +559,11 @@ class RestraintOutOfPlaneBend ( Restraint ):
            ( self.point2 in selection ) and \
            ( self.point3 in selection ) and \
            ( self.point4 in selection ):
-            pruned = self.__class__ ( selection.Position ( self.point1 ), \
-                                      selection.Position ( self.point2 ), \
-                                      selection.Position ( self.point3 ), \
-                                      selection.Position ( self.point4 ), Clone ( self.energyModel ) )
+            pruned = self.__class__.WithOptions ( energyModel = Clone ( self.energyModel )         ,
+                                                  point1      = selection.Position ( self.point1 ) ,
+                                                  point2      = selection.Position ( self.point2 ) ,
+                                                  point3      = selection.Position ( self.point3 ) ,
+                                                  point4      = selection.Position ( self.point4 ) )
         return pruned
 
 #-----------------------------------------------------------------------------------------------------------------------------------
@@ -595,7 +605,9 @@ class RestraintTether ( Restraint ):
         """Pruning."""
         pruned = None
         if self.point in selection:
-            pruned = self.__class__ ( selection.Position ( self.point ), Clone ( self.origin ), Clone ( self.energyModel ) )
+            pruned = self.__class__.WithOptions ( energyModel = Clone ( self.energyModel )        ,
+                                                  origin      = Clone ( self.origin )             ,
+                                                  point       = selection.Position ( self.point ) )
         return pruned
 
 
@@ -691,18 +703,25 @@ class RestraintMCEC ( Restraint ):
         new = Clone ( self )
         new.donor    += indexIncrement
         new.acceptor += indexIncrement
+        new.weights   = { i + indexIncrement : weight for ( i, weight ) in self.weights.items ( ) }
+        new.groups    = [ tuple ( i + indexIncrement for i in group ) for group in self.groups ]
         return new
 
 
     def Prune ( self, selection ):
         """Pruning."""
         pruned = None
-        if ( self.donor    in selection ) and \
-           ( self.acceptor in selection ):
-            pruned = self.__class__ ( ( selection.Position ( self.donor ), \
-                                        selection.Position ( self.acceptor ), \
-                                        Clone ( self.weights ) , Clone ( self.groups ) , Clone ( self.rsw ), Clone ( self.dsw ) ), \
-                                        Clone ( self.energyModel ) )
+        # . All the atoms that define the mCEC are needed: without some of them it is another coordinate.
+        atoms  = { self.donor, self.acceptor }.union ( self.weights, *self.groups )
+        if all ( i in selection for i in atoms ):
+            pruned = self.__class__.WithOptions (
+                         energyModel = Clone ( self.energyModel )            ,
+                         donor       = selection.Position ( self.donor    )  ,
+                         acceptor    = selection.Position ( self.acceptor )  ,
+                         weights     = { selection.Position ( i ) : weight for ( i, weight ) in self.weights.items ( ) } ,
+                         groups      = [ tuple ( selection.Position ( i ) for i in group ) for group in self.groups ]    ,
+                         rsw         = self.rsw ,
+                         dsw         = self.dsw )
         return pruned
 
 
