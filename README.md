@@ -67,6 +67,11 @@ Finally, see if pDynamo3 works by running some simple tests that take a few minu
 of the tests available may be obtained with the command ```python3 RunExamples.py -l```. Output logs from the examples, together with other generated files, will be found in the
 ```examples``` subdirectory of ```PDYNAMO3_SCRATCH```.
 
+## Documentation for this fork
+
+ - [Parallel NEB calculations](docs/PARALLEL_NEB.md): how to run them, also with DFTB+, ORCA and xtb.
+ - [Implementation notes](docs/IMPLEMENTATION_NOTES.md): the differences between this fork and pDynamo3.
+
 ## Additional packages and programs
 
 The pDynamo3 repository includes third-party extension packages in the ```addOns``` directory. Currently the principal ones are:

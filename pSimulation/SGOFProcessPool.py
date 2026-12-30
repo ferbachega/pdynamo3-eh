@@ -76,7 +76,7 @@ if HasFutures:
             for future in concurrent.futures.as_completed ( futures ):
                 i = futures[future]
                 if future.exception ( ) is not None:
-                    raise ValueError ( "Futures process error: {:s}.".format ( future.exception ( ) ) )
+                    raise ValueError ( "Futures process error: {!s}.".format ( future.exception ( ) ) )
                 else:
                     ( fP, gP ) = future.result ( )
                     f[i] = fP
@@ -201,6 +201,14 @@ if HasMultiprocessing:
         """SystemGeometryObjectiveFunction process pool based upon Python multiprocessing."""
 
         _processClass = SGOFProcessMultiprocessing
+
+        def FunctionGradients ( self, x, g ):
+            """Function and gradients for the pool."""
+            try:
+                return super ( SGOFProcessPoolMultiprocessing, self ).FunctionGradients ( x, g )
+            except Exception:
+                self.Finalize ( ) # . Stop all processes as some may still be calculating.
+                raise
 
     # . Add to the pool types.
     _PoolTypes["Multiprocessing"] = SGOFProcessPoolMultiprocessing
